@@ -25,9 +25,78 @@ flowchart LR
 
 ---
 
-## Demo
+## Live Demo
 
-TODO
+**Try the app live:** [**https://ragpdfapp-mnhbz3r9xt2pjr26freiwg.streamlit.app**](https://ragpdfapp-mnhbz3r9xt2pjr26freiwg.streamlit.app)
+
+### Pre-loaded Corpus
+
+The demo is pre-loaded with the **fiscal year 2023 Form 10-K annual reports** for:
+
+- **Apple Inc.** — fiscal year ended September 30, 2023 (~80 pages)
+- **Microsoft Corporation** — fiscal year ended June 30, 2023 (~116 pages)
+
+Together, that's ~200 pages and roughly 600+ vector-indexed chunks covering business operations, risk factors, financial statements, MD&A, legal proceedings, and corporate governance.
+
+### Sample Questions to Try
+
+The questions below are organized by what they demonstrate about the system. Click any question, paste it into the chat, and watch the retrieval + grounded answer + source citations come back.
+
+#### 🔍 Semantic retrieval (matches meaning, not just keywords)
+
+These work because the embedding model finds chunks by *meaning*, not exact word match.
+
+- *"How does Microsoft make money from cloud services?"*
+- *"What does Apple say about supply chain concentration in China?"*
+- *"How is Microsoft handling competition from AI startups?"*
+- *"What are the biggest geopolitical risks Apple discloses?"*
+
+#### 📊 Precise factual lookup with citations
+
+Specific numbers and facts buried deep in financial statements — retrieved with page references.
+
+- *"What was Apple's total net sales in fiscal 2023?"* (expect: $383.3B)
+- *"How many full-time employees did Apple have as of September 30, 2023?"* (expect: ~161,000)
+- *"What was Microsoft's revenue from Intelligent Cloud in fiscal 2023?"*
+- *"How much did Apple spend on R&D in 2023?"* (expect: $29.9B)
+- *"What's the breakdown of Apple's net sales by geographic segment?"*
+
+#### ⚖️ Risk factors and legal proceedings
+
+10-K Risk Factors sections are where companies disclose what their lawyers actually worry about.
+
+- *"What does Apple say about the Masimo lawsuit and Apple Watch?"*
+- *"What's the status of Apple's Epic Games antitrust case?"*
+- *"What cybersecurity risks does Apple disclose?"*
+- *"What does Microsoft say about AI as both a risk and an opportunity?"*
+- *"What does Apple say about the EU Digital Markets Act?"*
+
+#### 🌍 Cross-document comparison
+
+These showcase a known limitation of vanilla RAG — vector retrieval doesn't guarantee balanced coverage across documents. Watch the sources panel to see which doc(s) the chunks came from.
+
+- *"Compare how Apple and Microsoft describe AI-related risks."*
+- *"Which company spent more on R&D in 2023, Apple or Microsoft?"*
+- *"How do Apple and Microsoft each describe their competitive moats?"*
+
+#### 🛡️ Grounded refusal (anti-hallucination)
+
+The system is prompted to refuse rather than confabulate when the answer isn't in the corpus. These should produce honest "I don't have enough information" responses.
+
+- *"What was Apple's stock price yesterday?"* (not in the 10-K)
+- *"What does Google say about quantum computing?"* (Google isn't in the corpus)
+- *"What's Apple's roadmap for 2025?"* (the 10-K only covers fiscal 2023)
+- *"How does Tesla compare to Apple on EV strategy?"* (Tesla isn't in the corpus)
+
+### What to Look For
+
+When you ask a question, the response includes:
+
+1. **The grounded answer** — synthesized by Llama 3.3 70B (via Groq) from the retrieved context
+2. **Inline citations** — `[Source: filename, page X]` pointing to the exact page in the original 10-K
+3. **📄 Sources expander** — the actual retrieved chunks with cosine distance scores, so you can verify the answer against the source text
+
+The lower the cosine distance, the more semantically similar the chunk is to your question.
 ---
 
 ## What this project demonstrates
