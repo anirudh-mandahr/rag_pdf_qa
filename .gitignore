@@ -1,0 +1,7 @@
+.env
+.DS_Store
+.streamlit/secrets.toml
+data/pdfs/
+__pycache__/
+.venv/
+*.pyc
