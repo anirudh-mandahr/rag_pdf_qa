@@ -27,8 +27,7 @@ flowchart LR
 
 ## Demo
 
-> **Placeholder:** Add a short screen recording (GIF/MP4) or screenshot of the Streamlit app showing a question, the answer with citations, and the **Sources** expander.
-
+TODO
 ---
 
 ## What this project demonstrates
