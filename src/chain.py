@@ -37,12 +37,12 @@ from functools import lru_cache
 
 from langchain_core.documents import Document
 from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import Runnable, RunnableLambda, RunnableParallel, RunnablePassthrough
+from langchain_core.runnables import Runnable, RunnableLambda, RunnableParallel
 from langchain_groq import ChatGroq
 
 from .config import get_config
 from .prompts import format_docs, rag_chat_prompt
-from .retriever import DEFAULT_COLLECTION, get_retriever, retrieve_with_scores
+from .retriever import DEFAULT_COLLECTION, get_retriever, retrieve_with_rerank, retrieve_with_scores
 
 
 def _with_invoke_defaults(x: dict) -> dict:
@@ -65,11 +65,30 @@ def _retrieve_documents(x: dict) -> list[Document]:
 
 
 def _prepare_rag_with_scores(x: dict) -> dict:
-    """Retrieve with cosine distances, format context, keep aligned ``sources`` / ``distances``."""
+    """Retrieve chunks, format context; set ``distances`` or ``rerank_scores`` (mutually exclusive)."""
 
     q = x["question"]
     k = int(x["retrieval_k"])
     coll = str(x["collection_name"])
+    use_reranker = bool(x["use_reranker"])
+
+    if use_reranker:
+        pairs = retrieve_with_rerank(
+            q, k_initial=20, k_final=k, collection_name=coll
+        )
+        docs = [d for d, _ in pairs]
+        rerank_scores = [s for _, s in pairs]
+        return {
+            "question": q,
+            "retrieval_k": k,
+            "collection_name": coll,
+            "use_reranker": use_reranker,
+            "sources": docs,
+            "distances": None,
+            "rerank_scores": rerank_scores,
+            "context": format_docs(docs),
+        }
+
     pairs = retrieve_with_scores(q, k=k, collection_name=coll)
     docs = [d for d, _ in pairs]
     distances = [s for _, s in pairs]
@@ -77,8 +96,10 @@ def _prepare_rag_with_scores(x: dict) -> dict:
         "question": q,
         "retrieval_k": k,
         "collection_name": coll,
+        "use_reranker": use_reranker,
         "sources": docs,
         "distances": distances,
+        "rerank_scores": None,
         "context": format_docs(docs),
     }
 
@@ -128,17 +149,28 @@ def build_rag_chain() -> Runnable:
     )
 
 
-def build_rag_chain_with_sources() -> Runnable:
-    """Return a chain ``invoke -> {"answer", "sources", "distances"}``.
+def build_rag_chain_with_sources(*, use_reranker: bool = True) -> Runnable:
+    """Return a chain ``invoke -> {"answer", "sources", "distances", "rerank_scores"}``.
 
     Input: at least ``{"question": str}``; optional ``retrieval_k``,
-    ``collection_name``.
+    ``collection_name``, ``use_reranker`` (defaults to the ``use_reranker``
+    argument here if omitted).
 
-    ``distances`` are **cosine distances** from the vector store (lower = more
-    similar); aligned index-wise with ``sources``.
+    When ``use_reranker`` is True: ``rerank_scores`` lists cross-encoder
+    relevance (**higher** = better); ``distances`` is None.
+
+    When False: ``distances`` lists cosine distances from the vector store
+    (**lower** = more similar); ``rerank_scores`` is None.
+
+    ``sources`` aligns index-wise with whichever score list is non-None.
     """
 
-    prepared = RunnableLambda(_with_invoke_defaults) | RunnableLambda(
+    def _defaults_with_rerank(x: dict) -> dict:
+        d = _with_invoke_defaults(x)
+        d["use_reranker"] = bool(x.get("use_reranker", use_reranker))
+        return d
+
+    prepared = RunnableLambda(_defaults_with_rerank) | RunnableLambda(
         _prepare_rag_with_scores
     )
 
@@ -153,4 +185,5 @@ def build_rag_chain_with_sources() -> Runnable:
         answer=answer_chain,
         sources=RunnableLambda(lambda x: x["sources"]),
         distances=RunnableLambda(lambda x: x["distances"]),
+        rerank_scores=RunnableLambda(lambda x: x["rerank_scores"]),
     )

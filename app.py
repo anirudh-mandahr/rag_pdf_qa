@@ -31,8 +31,13 @@ def _render_sources(source_blocks: list[dict]) -> None:
             fn = block["filename"]
             pg = block["page"]
             dist = block.get("distance")
+            rscore = block.get("rerank_score")
             lines = [f"**{fn}** — page {pg}"]
-            if dist is not None:
+            if rscore is not None:
+                lines.append(
+                    f"Rerank score: `{float(rscore):.3f}` _(higher = more relevant)_"
+                )
+            elif dist is not None:
                 lines.append(
                     f"Cosine distance: `{float(dist):.4f}` _(lower = more similar)_"
                 )
@@ -68,6 +73,13 @@ def main() -> None:
         st.divider()
         default_k = min(max(cfg.retrieval_k, 1), 10)
         retrieval_k = st.slider("Chunks to retrieve (k)", 1, 10, default_k)
+        use_reranker = st.checkbox(
+            "Use reranker (more accurate, slightly slower)", value=True
+        )
+        st.caption(
+            f"Fetches 20 candidates via vector similarity, then re-scores with a "
+            f"cross-encoder to pick the top {retrieval_k}."
+        )
         st.divider()
         if st.button("Clear chat"):
             st.session_state.messages = []
@@ -97,6 +109,7 @@ def main() -> None:
                             "question": prompt,
                             "retrieval_k": retrieval_k,
                             "collection_name": collection_name.strip() or DEFAULT_COLLECTION,
+                            "use_reranker": use_reranker,
                         }
                     )
                 except Exception as e:
@@ -107,20 +120,28 @@ def main() -> None:
             st.markdown(answer)
 
             sources = out.get("sources") or []
-            distances = out.get("distances") or []
+            distances = out.get("distances")
+            rerank_scores = out.get("rerank_scores")
             source_blocks: list[dict] = []
             for i, doc in enumerate(sources):
-                dist = distances[i] if i < len(distances) else None
-                if dist is not None:
+                dist = None
+                rscore = None
+                if distances is not None and i < len(distances):
                     try:
-                        dist = float(dist)
-                    except (TypeError, ValueError):
+                        dist = float(distances[i])
+                    except (TypeError, ValueError, IndexError):
                         dist = None
+                if rerank_scores is not None and i < len(rerank_scores):
+                    try:
+                        rscore = float(rerank_scores[i])
+                    except (TypeError, ValueError, IndexError):
+                        rscore = None
                 source_blocks.append(
                     {
                         "filename": doc.metadata.get("source", "unknown"),
                         "page": doc.metadata.get("page", "?"),
                         "distance": dist,
+                        "rerank_score": rscore,
                         "snippet": _snippet(doc.page_content),
                     }
                 )

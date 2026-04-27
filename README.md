@@ -4,14 +4,12 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=flat&logo=streamlit&logoColor=white)
 
-**End-to-end RAG over PDFs:** chunk and embed documents into **Postgres + pgvector**, retrieve relevant passages, and answer questions with **Groq** behind a **Streamlit** chat UI wired with **LangChain LCEL**.
+**End-to-end RAG over PDFs:** chunk and embed documents into **Postgres + pgvector**, retrieve relevant passages, and answer questions with **Groq** behind a **Streamlit** chat UI—wired with **LangChain LCEL**.
 
 ```mermaid
 flowchart LR
-  subgraph ingest["Ingestion (offline)"]
-    PDF[PDF folder] --> Load[PyPDFLoader]
-    Load --> Split[RecursiveCharacterTextSplitter]
-    Split --> Emb[HuggingFace embeddings]
+
+
     Emb --> PG[(Postgres + pgvector)]
   end
   subgraph query["Query (online)"]
@@ -25,7 +23,7 @@ flowchart LR
 
 ---
 
-## Live Demo
+## Demo
 
 **Try the app live:** [**https://ragpdfapp-mnhbz3r9xt2pjr26freiwg.streamlit.app**](https://ragpdfapp-mnhbz3r9xt2pjr26freiwg.streamlit.app)
 
@@ -92,11 +90,14 @@ The system is prompted to refuse rather than confabulate when the answer isn't i
 
 When you ask a question, the response includes:
 
-1. **The grounded answer** — synthesized by Llama 3.3 70B (via Groq) from the retrieved context
-2. **Inline citations** — `[Source: filename, page X]` pointing to the exact page in the original 10-K
-3. **📄 Sources expander** — the actual retrieved chunks with cosine distance scores, so you can verify the answer against the source text
+- The grounded answer — synthesized by **Llama 3.3 70B** (via **Groq**) from the retrieved context
+- Inline citations — `[Source: filename, page X]` pointing to the exact page in the original 10-K
+- 📄 **Sources expander** — the actual retrieved chunks plus either:
+  - **Rerank score** _(higher = more relevant)_ when the reranker is enabled, or
+  - **Cosine distance** _(lower = more similar)_ when reranking is disabled
 
-The lower the cosine distance, the more semantically similar the chunk is to your question.
+The **lower** the cosine distance, the more semantically similar the chunk is to your question.
+
 ---
 
 ## What this project demonstrates
@@ -299,7 +300,7 @@ rag-pdf-qa/
     ├── config.py          # Env loading + Config dataclass
     ├── ingestion.py       # Load PDFs, chunk, ingest_pipeline
     ├── vectorstore.py     # Embeddings, PGVector, add/clear, HNSW DDL
-    ├── retriever.py       # Retriever + similarity_search_with_score
+    ├── retriever.py       # Retriever, similarity_search_with_score, cross-encoder rerank
     ├── prompts.py         # ChatPromptTemplate + format_docs
     └── chain.py           # LCEL RAG chains (lazy retriever/LLM)
 ```
@@ -333,6 +334,10 @@ These choices are intentional—not copy-paste defaults from a single tutorial.
 - **Similarity** ranks the single closest vectors—great when chunks are diverse.
 - **MMR** penalizes redundancy among top results—useful when many chunks are **near-duplicates** (same page, boilerplate). This repo defaults to similarity; MMR is available on the retriever API for experimentation.
 
+### Cross-encoder reranking (Streamlit)
+
+- Optional **sidebar** toggle (on by default): fetch **20** candidates with the bi-encoder, then re-rank with **`cross-encoder/ms-marco-MiniLM-L-6-v2`** and take the top **k** for the LLM. Joint query–chunk scoring improves **factual** precision vs encoding the query and chunks independently; the model loads on **first reranked query**, not at app startup.
+
 ### `temperature = 0` for the LLM
 
 - For **grounded QA**, we want the model to stick to **high-likelihood** continuations conditioned on the retrieved context, not to **sample** creative phrasing. Lower temperature does **not** replace good retrieval or citations, but it reduces gratuitous paraphrase drift.
@@ -340,46 +345,50 @@ These choices are intentional—not copy-paste defaults from a single tutorial.
 ---
 
 ## Limitations and future work
-- **Retrieval Quality: Known Limitations**
 
-This is a vanilla RAG implementation using a single dense bi-encoder
-(MiniLM-L6) over fixed 1000-character chunks. During testing, I 
-identified a class of queries where retrieval underperforms: questions 
-where the user's natural phrasing diverges sharply from the document's 
-register.
+**Current limitations (honest)**
 
-For example, "how many employees does Apple have" fails because the 
-query embedding lands in a region of vector space dominated by 
-financial-disclosure language. The actual headcount disclosure in the 
-10-K's Human Capital section ("approximately 161,000 full-time 
-equivalent employees") is one sentence buried in HR prose, and its 
-chunk embedding doesn't compete well against pure numerical tables.
-
-I diagnosed this by:
-1. Confirming via direct SQL that the chunk is correctly indexed
-2. Running the bi-encoder retrieval directly on multiple query phrasings
-3. Adding a cross-encoder reranker (which couldn't help — the chunk 
-   wasn't in the bi-encoder's top-40 candidate pool)
-
-Production fixes I'd implement next, ranked by ROI:
-
-- **Hybrid retrieval (BM25 + vector)**: BM25 would heavily weight rare 
-  terms like "161,000" and surface the chunk via lexical match.
-- **Domain-tuned or larger embeddings**: Models like `voyage-finance-2` 
-  or `bge-large` understand financial-document register better.
-- **Smaller, structure-aware chunks**: Splitting by section heading 
-  rather than fixed character count would isolate the headcount 
-  sentence into its own retrievable unit.
-- **Query rewriting (HyDE)**: Generate a hypothetical answer with the 
-  LLM, embed *that*, and retrieve against it. This bridges the 
-  query-document register gap.
+- **Reranking is optional** — with the checkbox off, order is vector similarity only.
+- **No query expansion** — single embedding of the raw question; no HyDE, step-back, or multi-query retrieval.
 - **Single-shot RAG per turn** — the UI keeps **chat history** for display, but the chain does not implement full **conversational memory** or query rewriting over prior turns.
 - **No evaluation harness** — no RAGAS/BEIR-style metrics in-repo; quality is eyeball-only.
 - **PDF text only** — scanned PDFs without OCR will look empty; tables/figures are not specialized.
 
+**Retrieval quality: known limitations**
+
+This is a vanilla RAG implementation using a single dense bi-encoder (MiniLM-L6)
+over fixed 1000-character chunks. During testing, I identified a class of
+queries where retrieval underperforms: questions where the user's natural
+phrasing diverges sharply from the document's register.
+
+For example, "how many employees does Apple have" can fail because the query
+embedding lands in a region of vector space dominated by financial-disclosure
+language. The actual headcount disclosure in the 10-K's Human Capital section
+("approximately 161,000 full-time equivalent employees") is one sentence buried
+in HR prose, and its chunk embedding doesn't compete well against pure numerical
+tables.
+
+I diagnosed this by:
+
+1. Confirming via direct SQL that the chunk is correctly indexed
+2. Running the bi-encoder retrieval directly on multiple query phrasings
+3. Enabling the cross-encoder reranker (which couldn't help — the chunk wasn't in
+   the bi-encoder's candidate pool)
+
+Production fixes I'd implement next, ranked by ROI:
+
+- **Hybrid retrieval (BM25 + vector)**: BM25 would heavily weight rare terms like
+  "161,000" and surface the chunk via lexical match.
+- **Domain-tuned or larger embeddings**: Models like `voyage-finance-2` or
+  `bge-large` can better capture financial-document register.
+- **Smaller, structure-aware chunks**: Split by section heading (or layout)
+  rather than fixed character count to isolate key facts into retrievable units.
+- **Query rewriting (HyDE)**: Generate a hypothetical answer with the LLM, embed
+  that, and retrieve against it to bridge the query–document register gap.
+
 **Future improvements**
 
-- Add a **Cohere / cross-encoder reranker** on top-k candidates.
+- Add a **hosted reranker** (e.g. Cohere) as an alternative to the local cross-encoder.
 - Add **RAGAS** (or similar) for regression-style eval on a fixed Q/A set.
 - **Hybrid search** (BM25 + dense) for keyword-heavy queries (IDs, defined terms).
 - **LangGraph** for agentic flows (tool use, self-critique, multi-step retrieval).

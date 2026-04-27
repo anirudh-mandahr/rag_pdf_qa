@@ -34,6 +34,17 @@ practical default: enough passages to cover the answer in many cases without
 blowing the **token budget** or diluting the context with marginally relevant
 text. Raise k when answers need evidence from many places; lower it for very
 short prompts or narrow questions.
+
+Bi-encoder vs cross-encoder reranking
+-------------------------------------
+The **bi-encoder** (e.g. MiniLM) embeds the query and each chunk **independently**,
+so scoring is fast but can miss fine-grained relevance for factual questions.
+A **cross-encoder** scores each **(query, chunk)** pair **jointly**—slower but
+more accurate. The usual production pattern is **retrieve broadly** with the
+bi-encoder (e.g. ``fetch_k=20``--100) then **rerank narrowly** with a
+cross-encoder (top ``k=3``--10). :func:`retrieve_with_rerank` uses
+``k_initial=20`` by default as a balance between quality and latency; returned
+scores are **relevance** scores (**higher** = more relevant), not cosine distance.
 """
 
 from __future__ import annotations
@@ -42,10 +53,22 @@ from functools import lru_cache
 
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
+from sentence_transformers import CrossEncoder
 
 from .vectorstore import get_vectorstore
 
 DEFAULT_COLLECTION = "pdf_chunks"
+
+_reranker: CrossEncoder | None = None
+
+
+def get_reranker() -> CrossEncoder:
+    """Lazy singleton cross-encoder for reranking (loads on first call only)."""
+
+    global _reranker
+    if _reranker is None:
+        _reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+    return _reranker
 
 
 @lru_cache(maxsize=32)
@@ -118,3 +141,28 @@ def retrieve_with_scores(
 
     store = get_vectorstore(collection_name)
     return store.similarity_search_with_score(query, k=k)
+
+
+def retrieve_with_rerank(
+    query: str,
+    k_initial: int = 20,
+    k_final: int = 4,
+    *,
+    collection_name: str = DEFAULT_COLLECTION,
+) -> list[tuple[Document, float]]:
+    """Retrieve ``k_initial`` candidates by vector similarity, rerank with a cross-encoder, return top ``k_final``.
+
+    Returns ``(Document, score)`` tuples where ``score`` is the cross-encoder
+    relevance score (higher = more relevant), **not** cosine distance.
+    """
+
+    store = get_vectorstore(collection_name)
+    candidates = store.similarity_search_with_score(query, k=k_initial)
+    docs = [d for d, _ in candidates]
+    if not docs:
+        return []
+    pairs = [[query, d.page_content] for d in docs]
+    raw_scores = get_reranker().predict(pairs)
+    scores = [float(s) for s in raw_scores]
+    ranked = sorted(zip(docs, scores, strict=True), key=lambda t: t[1], reverse=True)
+    return ranked[:k_final]
