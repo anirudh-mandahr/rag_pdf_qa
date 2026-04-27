@@ -56,7 +56,7 @@ These work because the embedding model finds chunks by *meaning*, not exact word
 Specific numbers and facts buried deep in financial statements — retrieved with page references.
 
 - *"What was Apple's total net sales in fiscal 2023?"* (expect: $383.3B)
-- *"How many full-time employees did Apple have as of September 30, 2023?"* (expect: ~161,000)
+- *"How many full-time employees did Apple have as of September 30, 2023?"* (Fails: Read Limitations.)
 - *"What was Microsoft's revenue from Intelligent Cloud in fiscal 2023?"*
 - *"How much did Apple spend on R&D in 2023?"* (expect: $29.9B)
 - *"What's the breakdown of Apple's net sales by geographic segment?"*
@@ -340,11 +340,39 @@ These choices are intentional—not copy-paste defaults from a single tutorial.
 ---
 
 ## Limitations and future work
+- **Retrieval Quality: Known Limitations**
 
-**Current limitations (honest)**
+This is a vanilla RAG implementation using a single dense bi-encoder
+(MiniLM-L6) over fixed 1000-character chunks. During testing, I 
+identified a class of queries where retrieval underperforms: questions 
+where the user's natural phrasing diverges sharply from the document's 
+register.
 
-- **No cross-encoder or reranking** — order is vector similarity only; a reranker would often sharpen the top‑k.
-- **No query expansion** — single embedding of the raw question; no HyDE, step-back, or multi-query retrieval.
+For example, "how many employees does Apple have" fails because the 
+query embedding lands in a region of vector space dominated by 
+financial-disclosure language. The actual headcount disclosure in the 
+10-K's Human Capital section ("approximately 161,000 full-time 
+equivalent employees") is one sentence buried in HR prose, and its 
+chunk embedding doesn't compete well against pure numerical tables.
+
+I diagnosed this by:
+1. Confirming via direct SQL that the chunk is correctly indexed
+2. Running the bi-encoder retrieval directly on multiple query phrasings
+3. Adding a cross-encoder reranker (which couldn't help — the chunk 
+   wasn't in the bi-encoder's top-40 candidate pool)
+
+Production fixes I'd implement next, ranked by ROI:
+
+- **Hybrid retrieval (BM25 + vector)**: BM25 would heavily weight rare 
+  terms like "161,000" and surface the chunk via lexical match.
+- **Domain-tuned or larger embeddings**: Models like `voyage-finance-2` 
+  or `bge-large` understand financial-document register better.
+- **Smaller, structure-aware chunks**: Splitting by section heading 
+  rather than fixed character count would isolate the headcount 
+  sentence into its own retrievable unit.
+- **Query rewriting (HyDE)**: Generate a hypothetical answer with the 
+  LLM, embed *that*, and retrieve against it. This bridges the 
+  query-document register gap.
 - **Single-shot RAG per turn** — the UI keeps **chat history** for display, but the chain does not implement full **conversational memory** or query rewriting over prior turns.
 - **No evaluation harness** — no RAGAS/BEIR-style metrics in-repo; quality is eyeball-only.
 - **PDF text only** — scanned PDFs without OCR will look empty; tables/figures are not specialized.
