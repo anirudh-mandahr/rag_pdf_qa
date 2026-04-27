@@ -4,7 +4,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=flat&logo=streamlit&logoColor=white)
 
-**End-to-end RAG over PDFs:** chunk and embed documents into **Postgres + pgvector**, retrieve relevant passages, and answer questions with **Groq** behind a **Streamlit** chat UI—wired with **LangChain LCEL**.
+**End-to-end RAG over PDFs:** chunk and embed documents into **Postgres + pgvector**, retrieve relevant passages, and answer questions with **Groq** behind a **Streamlit** chat UI wired with **LangChain LCEL**.
 
 ```mermaid
 flowchart LR
